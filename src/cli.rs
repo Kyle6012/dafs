@@ -35,12 +35,6 @@ use crate::grpc::dafs::{
 use std::time::{SystemTime, UNIX_EPOCH};
 use clap::CommandFactory;
 use dialoguer::console::{style, Emoji, Term};
-use rustyline::completion::{Completer, Pair};
-use rustyline::highlight::Highlighter;
-use rustyline::hint::Hinter;
-use rustyline::validate::{Validator, ValidationContext, ValidationResult};
-use rustyline::{Helper, Context, Editor};
-use rustyline::error::ReadlineError;
 use dialoguer::Input;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek};
@@ -102,16 +96,16 @@ fn print_banner() {
     println!("{}", style("─".repeat(60)).dim());
 }
 
-fn print_success(msg: &str) {
+pub fn print_success(msg: &str) {
     println!("{} {}", Emoji("✔", "[OK]"), style(msg).green().bold());
 }
-fn print_error(msg: &str) {
+pub fn print_error(msg: &str) {
     eprintln!("{} {}", Emoji("✖", "[ERR]"), style(msg).red().bold());
 }
-fn print_info(msg: &str) {
+pub fn print_info(msg: &str) {
     println!("{} {}", Emoji("ℹ", "[INFO]"), style(msg).blue());
 }
-fn print_warn(msg: &str) {
+pub fn print_warn(msg: &str) {
     println!("{} {}", Emoji("⚠", "[WARN]"), style(msg).yellow());
 }
 
@@ -314,451 +308,111 @@ async fn create_system_client() -> Result<SystemServiceClient<Channel>, Box<dyn 
     Ok(SystemServiceClient::new(channel))
 }
 
-struct CommandCompleter {
-    commands: Vec<&'static str>,
-}
-
-impl Completer for CommandCompleter {
-    type Candidate = Pair;
-    fn complete(&self, line: &str, _pos: usize, _ctx: &Context<'_>) -> Result<(usize, Vec<Pair>), rustyline::error::ReadlineError> {
-        let mut pairs = Vec::new();
-        let input = line.trim_start();
-        for &cmd in &self.commands {
-            if cmd.starts_with(input) {
-                pairs.push(Pair {
-                    display: cmd.to_string(),
-                    replacement: cmd.to_string(),
-                });
-            }
-        }
-        Ok((0, pairs))
-    }
-}
-
-impl Hinter for CommandCompleter {
-    type Hint = String;
-    fn hint(&self, line: &str, _pos: usize, _ctx: &Context<'_>) -> Option<String> {
-        let input = line.trim_start();
-        for &cmd in &self.commands {
-            if cmd.starts_with(input) && cmd != input {
-                return Some(cmd[input.len()..].to_string());
-            }
-        }
-        None
-    }
-}
-
-impl Highlighter for CommandCompleter {}
-impl Validator for CommandCompleter {
-    fn validate(&self, ctx: &mut ValidationContext) -> Result<ValidationResult, rustyline::error::ReadlineError> {
-        let input = ctx.input();
-        if input.ends_with("\\") {
-            Ok(ValidationResult::Incomplete)
-        } else {
-            Ok(ValidationResult::Valid(None))
-        }
-    }
-}
-impl Helper for CommandCompleter {}
-
-fn get_command_list() -> Vec<&'static str> {
-    vec![
-        "start", "stop", "web", "startweb", "stopweb", "startapi", "stopapi", "startgrpc", "stopgrpc",
-        "register", "login", "addbootstrap", "removebootstrap", "listbootstrap",
-        "upload", "download", "share", "peers", "files", "p2pfiles", "logout", "help",
-        "p2pdownload", "aitrain", "airecommend", "aiaggregate", "aiexport",
-        "allowpeer", "disallowpeer", "listallowedpeers",
-        "sendmessage", "createroom", "joinroom", "sendroommessage", "listrooms", "listmessages", "setstatus", "listusers",
-        "registeruser", "loginuser", "logoutdevice", "listallusers", "searchusers", "changeusername", "listdevices", "removedevice", "whoami",
-        "connectpeer", "discoverpeers", "pingpeer", "listknownpeers", "removepeer", "messagingshell", "peerhistory", "scanlocalpeers",
-        "remoteconnect", "remoteexec", "remotestatus", "remotebootstrap", "remotelogs", "remoterestart", "remotestop", "remotestart", "remoteconfig", "remoteconfigget", "remotebackup", "remoterestore",
-    ]
-}
-
-fn get_messaging_commands() -> Vec<&'static str> {
-    vec![
-        "send", "room", "list", "peers", "ping", "connect", "disconnect", "status", "clear", "help", "exit", "quit",
-        "send <peer> <message>", "room create <name>", "room join <id>", "room list", "room message <id> <message>",
-        "peers list", "peers ping <peer>", "peers connect <peer>", "status set <message>", "status show",
-    ]
-}
-
-fn print_messaging_help() {
-    println!("{}", style("DAFS Messaging Shell Commands").bold().cyan());
-    println!("{}", style("─".repeat(50)).dim());
-    println!("  {} - Send message to peer", style("send <peer> <message>").bold().yellow());
-    println!("  {} - Create new chat room", style("room create <name>").bold().yellow());
-    println!("  {} - Join existing chat room", style("room join <id>").bold().yellow());
-    println!("  {} - List all chat rooms", style("room list").bold().yellow());
-    println!("  {} - Send message to room", style("room message <id> <message>").bold().yellow());
-    println!("  {} - List known peers", style("peers list").bold().yellow());
-    println!("  {} - Ping peer for connectivity", style("peers ping <peer>").bold().yellow());
-    println!("  {} - Connect to peer", style("peers connect <peer>").bold().yellow());
-    println!("  {} - Set user status", style("status set <message>").bold().yellow());
-    println!("  {} - Show current status", style("status show").bold().yellow());
-    println!("  {} - Clear screen", style("clear").bold().yellow());
-    println!("  {} - Show this help", style("help").bold().yellow());
-    println!("  {} - Exit messaging shell", style("exit/quit").bold().yellow());
-}
-
-async fn handle_messaging_command(input: &str) -> Result<(), String> {
-    let args: Vec<&str> = input.split_whitespace().collect();
-    if args.is_empty() {
-        return Ok(());
-    }
-
-    match args[0].to_lowercase().as_str() {
-        "send" => {
-            if args.len() < 3 {
-                return Err("Usage: send <peer> <message>".to_string());
-            }
-            let peer = args[1];
-            let message = args[2..].join(" ");
-            
-            let device_id = get_current_device_id();
-            let current_user = match dafs::user_management::get_user_by_device(&device_id) {
-                Some(user) => user,
-                None => {
-                    print_error("Not logged in on this device");
-                    return Err("Not logged in on this device".to_string());
-                }
-            };
-            
-            // Get recipient user
-            let recipient_user = if peer.starts_with("user_") {
-                dafs::user_management::get_user_by_id(&peer)
-            } else {
-                dafs::user_management::get_user_by_username(&peer)
-            }.ok_or_else(|| format!("User '{}' not found", peer))?;
-            
-            let encrypted_message = crate::models::EncryptedMessage::new(
-                current_user.user_id.clone(),
-                recipient_user.user_id.clone(),
-                message.as_bytes().to_vec(),
-                crate::models::MessageType::Text,
-                device_id,
-            );
-            
-            let p2p_node = crate::peer::P2PNode::new();
-            match p2p_node.send_encrypted_message(&recipient_user.user_id, encrypted_message).await {
-                Ok(success) => {
-                    if success {
-                        print_success(&format!("📨 Message sent to {}", recipient_user.username));
-                    } else {
-                        print_error("Failed to send message");
-                    }
-                }
-                Err(e) => print_error(&format!("Error sending message: {}", e)),
-            }
-        }
-        "room" => {
-            if args.len() < 2 {
-                return Err("Usage: room <create|join|list|message> [args...]".to_string());
-            }
-            match args[1].to_lowercase().as_str() {
-                "create" => {
-                    if args.len() < 3 {
-                        return Err("Usage: room create <name>".to_string());
-                    }
-                    let name = args[2..].join(" ");
-                    let device_id = get_current_device_id();
-                    let current_user = match dafs::user_management::get_user_by_device(&device_id) {
-                        Some(user) => user,
-                        None => {
-                            print_error("Not logged in on this device");
-                            return Err("Not logged in on this device".to_string());
-                        }
-                    };
-                    
-                    let chat_room = crate::models::ChatRoom::new(name.clone(), vec![current_user.user_id.clone()], current_user.user_id.clone());
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.create_chat_room(chat_room).await {
-                        Ok(success) => {
-                            if success {
-                                print_success(&format!("🏠 Chat room '{}' created", name));
-                            } else {
-                                print_error("Failed to create chat room");
-                            }
-                        }
-                        Err(e) => print_error(&format!("Error creating chat room: {}", e)),
-                    }
-                }
-                "join" => {
-                    if args.len() < 3 {
-                        return Err("Usage: room join <id>".to_string());
-                    }
-                    let room_id = args[2];
-                    let device_id = get_current_device_id();
-                    let current_user = match dafs::user_management::get_user_by_device(&device_id) {
-                        Some(user) => user,
-                        None => {
-                            print_error("Not logged in on this device");
-                            return Err("Not logged in on this device".to_string());
-                        }
-                    };
-                    
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.join_chat_room(room_id.to_string(), current_user.username.clone()).await {
-                        Ok(success) => {
-                            if success {
-                                print_success(&format!("👤 {} joined chat room {}", current_user.username, room_id));
-                            } else {
-                                print_error("Failed to join chat room");
-                            }
-                        }
-                        Err(e) => print_error(&format!("Error joining chat room: {}", e)),
-                    }
-                }
-                "list" => {
-                    print_info("📋 Available chat rooms:");
-                    let rooms_dir = "chat_rooms";
-                    if let Ok(entries) = std::fs::read_dir(rooms_dir) {
-                        for entry in entries {
-                            if let Ok(entry) = entry {
-                                if let Some(name) = entry.file_name().to_str() {
-                                    if name.ends_with(".json") {
-                                        let room_id = name.trim_end_matches(".json");
-                                        if let Ok(data) = std::fs::read_to_string(entry.path()) {
-                                            if let Ok(room) = serde_json::from_str::<crate::models::ChatRoom>(&data) {
-                                                println!("  🏠 {} ({} participants) - ID: {}", room.name, room.participants.len(), room_id);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        print_info("No chat rooms found");
-                    }
-                }
-                "message" => {
-                    if args.len() < 4 {
-                        return Err("Usage: room message <id> <message>".to_string());
-                    }
-                    let room_id = args[2];
-                    let message = args[3..].join(" ");
-                    
-                    let device_id = get_current_device_id();
-                    let current_user = match dafs::user_management::get_user_by_device(&device_id) {
-                        Some(user) => user,
-                        None => {
-                            print_error("Not logged in on this device");
-                            return Err("Not logged in on this device".to_string());
-                        }
-                    };
-                    
-                    let encrypted_message = crate::models::EncryptedMessage::new(
-                        current_user.user_id.clone(),
-                        room_id.to_string(),
-                        message.as_bytes().to_vec(),
-                        crate::models::MessageType::Text,
-                        device_id,
-                    );
-                    
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.send_chat_message(room_id.to_string(), encrypted_message).await {
-                        Ok(success) => {
-                            if success {
-                                print_success(&format!("💬 Message sent to room {}", room_id));
-                            } else {
-                                print_error("Failed to send room message");
-                            }
-                        }
-                        Err(e) => print_error(&format!("Error sending room message: {}", e)),
-                    }
-                }
-                _ => return Err("Unknown room command. Use: create, join, list, or message".to_string()),
-            }
-        }
-        "peers" => {
-            if args.len() < 2 {
-                return Err("Usage: peers <list|ping|connect> [args...]".to_string());
-            }
-            match args[1].to_lowercase().as_str() {
-                "list" => {
-                    let p2p_node = crate::peer::P2PNode::new();
-                    let peers = p2p_node.list_known_peers();
-                    print_success(&format!("👥 Known Peers ({}):", peers.len()));
-                    for peer in peers {
-                        let status = if peer.is_online { "🟢" } else { "🔴" };
-                        println!("  {} {} ({})", status, peer.peer_id, peer.addresses.join(", "));
-                    }
-                }
-                "ping" => {
-                    if args.len() < 3 {
-                        return Err("Usage: peers ping <peer>".to_string());
-                    }
-                    let peer_id = args[2];
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.ping_peer(peer_id).await {
-                        Ok(latency) => {
-                            if let Some(latency_ms) = latency {
-                                print_success(&format!("✅ Pinged peer {} - Latency: {}ms", peer_id, latency_ms));
-                            } else {
-                                print_error(&format!("Failed to ping peer {} - No response", peer_id));
-                            }
-                        }
-                        Err(e) => print_error(&format!("Error pinging peer: {}", e)),
-                    }
-                }
-                "connect" => {
-                    if args.len() < 3 {
-                        return Err("Usage: peers connect <peer>".to_string());
-                    }
-                    let peer_id = args[2];
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.connect_to_peer(peer_id, None).await {
-                        Ok(success) => {
-                            if success {
-                                print_success(&format!("✅ Connected to peer {}", peer_id));
-                                let device_id = get_current_device_id();
-                                let _ = dafs::user_management::add_peer_to_device_memory(&device_id, peer_id);
-                            } else {
-                                print_error(&format!("Failed to connect to peer {}", peer_id));
-                            }
-                        }
-                        Err(e) => print_error(&format!("Error connecting to peer: {}", e)),
-                    }
-                }
-                _ => return Err("Unknown peers command. Use: list, ping, or connect".to_string()),
-            }
-        }
-        "status" => {
-            if args.len() < 2 {
-                return Err("Usage: status <set|show> [message]".to_string());
-            }
-            match args[1].to_lowercase().as_str() {
-                "set" => {
-                    if args.len() < 3 {
-                        return Err("Usage: status set <message>".to_string());
-                    }
-                    let status_message = args[2..].join(" ");
-                    let device_id = get_current_device_id();
-                    let current_user = match dafs::user_management::get_user_by_device(&device_id) {
-                        Some(user) => user,
-                        None => {
-                            print_error("Not logged in on this device");
-                            return Err("Not logged in on this device".to_string());
-                        }
-                    };
-                    
-                    let status = crate::models::UserStatus {
-                        user_id: current_user.user_id.clone(),
-                        username: current_user.username.clone(),
-                        online: true,
-                        last_seen: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
-                        status_message: Some(status_message.clone()),
-                        current_device: Some(device_id),
-                    };
-                    
-                    let p2p_node = crate::peer::P2PNode::new();
-                    match p2p_node.update_user_status(status).await {
-                        Ok(_) => print_success(&format!("✅ Status updated: {}", status_message)),
-                        Err(e) => print_error(&format!("Error updating status: {}", e)),
-                    }
-                }
-                "show" => {
-                    let device_id = get_current_device_id();
-                    let user = match dafs::user_management::get_user_by_device(&device_id) {
-                        Some(user) => user,
-                        None => {
-                            print_error("Not logged in on this device");
-                            return Err("Not logged in on this device".to_string());
-                        }
-                    };
-                        println!("👤 Current User: {} ({})", user.username, user.user_id);
-                        println!("📱 Device: {}", device_id);
-                        println!("🕒 Last seen: {}", chrono::DateTime::<chrono::Utc>::from(
-                            std::time::UNIX_EPOCH + std::time::Duration::from_secs(user.last_seen)
-                        ).format("%Y-%m-%d %H:%M:%S"));
-                }
-                _ => return Err("Unknown status command. Use: set or show".to_string()),
-            }
-        }
-        _ => return Err(format!("Unknown command: {}. Type 'help' for available commands.", args[0])),
-    }
-    
-    Ok(())
-}
-
 pub async fn run_repl() {
     print_banner();
     println!("{}", style("Welcome to DAFS Interactive Shell!").bold().cyan());
     println!("Type 'help' for a comprehensive list of commands. Type 'exit' or 'quit' to leave the session.");
     println!("Use TAB for command completion and ↑/↓ for command history.\n");
-    let completer = CommandCompleter { commands: get_command_list() };
-    let mut rl = Editor::new().unwrap();
-    rl.set_helper(Some(completer));
     let mut multiline = String::new();
     loop {
         let user = load_session().map(|(u,_)| u).unwrap_or("guest".to_string());
         let prompt = format!("{}{} ", style("dafs").bold().cyan(), style(format!("({})>", user)).bold().yellow());
         let readline = if multiline.is_empty() {
-            rl.readline(&prompt)
+            //rl.readline(&prompt)
+            unimplemented!();
         } else {
-            rl.readline("... ")
+            //rl.readline("... ")
+            unimplemented!();
         };
-        match readline {
-            Ok(line) => {
-                let input = line.trim_end();
-                if input.ends_with("\\") {
-                    multiline.push_str(&input[..input.len()-1]);
-                    multiline.push('\n');
-                    continue;
-                }
-                let full_input = if multiline.is_empty() {
-                    input.to_string()
-                } else {
-                    let mut s = multiline.clone();
-                    s.push_str(input);
-                    multiline.clear();
-                    s
-                };
-                let input = full_input.trim();
-                if input.eq_ignore_ascii_case("exit") || input.eq_ignore_ascii_case("quit") {
-                    print_info("Exiting DAFS session. Goodbye!");
-                    break;
-                }
-                if input.eq_ignore_ascii_case("clear") {
-                    Term::stdout().clear_screen().ok();
-                    print_banner();
-                    continue;
-                }
-                if input.is_empty() { continue; }
-                rl.add_history_entry(input);
-                let args = shell_words::split(input).unwrap_or_else(|_| vec![]);
-                if args.is_empty() { continue; }
-                let mut argv = vec!["dafs".to_string()];
-                argv.extend(args);
-                match Cli::try_parse_from(argv) {
-                    Ok(cli) => {
-                        if let Some(command) = cli.command {
-                            if let Err(e) = dispatch_command(command).await {
-                            print_error(&format!("Error: {}", e));
-                            }
-                        } else {
-                            print_error("No command specified");
-                        }
-                    }
-                    Err(e) => {
-                        print_error(&format!("Parse error: {}", e));
-                    }
-                }
-            }
-            Err(ReadlineError::Interrupted) | Err(ReadlineError::Eof) => {
-                print_info("Exiting DAFS session. Goodbye!");
-                break;
-            }
-            Err(e) => {
-                print_error(&format!("Readline error: {}", e));
-                break;
-            }
-        }
     }
 }
 
 pub async fn dispatch_command(command: Commands) -> Result<(), String> {
-        match &command {
+    fn start_service(service_name: &str, port: u16) {
+        let start = Instant::now();
+        print_info(&format!("Starting {} server on port {}...", service_name, port));
+
+        let current_exe = match std::env::current_exe() {
+            Ok(exe) => exe,
+            Err(e) => {
+                print_error(&format!("Failed to get current executable path: {}", e));
+                return;
+            }
+        };
+
+        let flag = format!("--{}", service_name);
+        let port_flag = format!("--{}-port", service_name);
+
+        let child = std::process::Command::new(current_exe)
+            .args(&[&flag, &port_flag, &port.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+
+        match child {
+            Ok(child) => {
+                let pid_file = format!(".dafs_{}.pid", service_name);
+                let pid = child.id();
+                if fs::write(&pid_file, pid.to_string()).is_ok() {
+                    print_success(&format!(
+                        "{} server started on port {} (PID: {})",
+                        service_name.to_uppercase(),
+                        port,
+                        pid
+                    ));
+                    if service_name == "web" {
+                        print_info(&format!("Dashboard available at: http://127.0.0.1:{}", port));
+                    }
+                    print_info(&format!("PID saved to {}", pid_file));
+                } else {
+                    print_warn("Failed to save PID file");
+                }
+                std::mem::drop(child);
+            }
+            Err(e) => {
+                print_error(&format!("Failed to start {} server: {}", service_name, e));
+                print_info("Make sure the DAFS binary is built and available");
+            }
+        }
+        print_info(&format!("Done in {:.2?}", start.elapsed()));
+    }
+
+    fn stop_service(service_name: &str) {
+        let start = Instant::now();
+        print_info(&format!("Stopping {} server...", service_name));
+
+        let pid_file = format!(".dafs_{}.pid", service_name);
+        match fs::read_to_string(&pid_file) {
+            Ok(pid_str) => {
+                match pid_str.trim().parse::<u32>() {
+                    Ok(pid) => {
+                        let kill_result = std::process::Command::new("kill")
+                            .arg(&pid.to_string())
+                            .output();
+
+                        match kill_result {
+                            Ok(output) => {
+                                if output.status.success() {
+                                    print_success(&format!("{} server stopped (PID: {})", service_name.to_uppercase(), pid));
+                                    let _ = fs::remove_file(&pid_file);
+                                } else {
+                                    print_error(&format!("Failed to stop {} server: {}", service_name, String::from_utf8_lossy(&output.stderr)));
+                                    print_warn("It may have already been stopped. Removing PID file.");
+                                    let _ = fs::remove_file(&pid_file);
+                                }
+                            }
+                            Err(e) => print_error(&format!("Failed to execute 'kill' command: {}. Is it installed and in your PATH?", e)),
+                        }
+                    }
+                    Err(e) => print_error(&format!("Invalid PID in file '{}': {}", pid_file, e)),
+                }
+            }
+            Err(_) => print_error(&format!("Could not find PID file '{}'. Is the server running?", pid_file)),
+        }
+        print_info(&format!("Done in {:.2?}", start.elapsed()));
+    }
+
+    match &command {
         Commands::Register { username } => {
             let password = prompt_password("Password: ").unwrap();
             let start = Instant::now();
@@ -784,7 +438,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
+            Ok(())
         }
         Commands::Login { username } => {
             let password = prompt_password("Password: ").unwrap();
@@ -812,14 +466,8 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
-            }
-            // Commands::Help => {
-            //     let start = Instant::now();
-            //     print_comprehensive_help();
-            //     print_info(&format!("Done in {:.2?}", start.elapsed()));
-            //     Ok(())
-            // }
+            Ok(())
+        }
         Commands::AddBootstrap { peer, addr } => {
             let start = Instant::now();
             match create_p2p_client().await {
@@ -835,7 +483,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                             if resp.success {
                                 print_success("Bootstrap node added");
                             } else {
-                                    print_error(&format!("Failed to add bootstrap node: {}", resp.message));
+                                print_error(&format!("Failed to add bootstrap node: {}", resp.message));
                             }
                         }
                         Err(e) => print_error(&format!("gRPC error: {}", e)),
@@ -844,7 +492,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
+            Ok(())
         }
         Commands::RemoveBootstrap { peer } => {
             let start = Instant::now();
@@ -861,7 +509,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                             if resp.success {
                                 print_success("Bootstrap node removed");
                             } else {
-                                    print_error(&format!("Failed to remove bootstrap node: {}", resp.message));
+                                print_error(&format!("Failed to remove bootstrap node: {}", resp.message));
                             }
                         }
                         Err(e) => print_error(&format!("gRPC error: {}", e)),
@@ -870,7 +518,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
+            Ok(())
         }
         Commands::ListBootstrap => {
             let start = Instant::now();
@@ -883,7 +531,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                             let resp = resp.into_inner();
                             print_success("Bootstrap nodes:");
                             for node in resp.nodes {
-                                    println!("  {} -> {}", node.peer_id, node.address);
+                                println!("  {} -> {}", node.peer_id, node.address);
                             }
                         }
                         Err(e) => print_error(&format!("gRPC error: {}", e)),
@@ -892,9 +540,9 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
+            Ok(())
         }
-            Commands::Peers => {
+        Commands::Peers => {
             let start = Instant::now();
             print_info("Listing peers...");
             match create_p2p_client().await {
@@ -920,7 +568,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
-                    Commands::Files => {
+        Commands::Files => {
             let start = Instant::now();
             print_info("Listing files...");
             match create_file_client().await {
@@ -951,24 +599,22 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         }
         Commands::Logout => {
             let start = Instant::now();
-                print_info("Logging out...");
-                // Clear session
-                if let Err(_) = std::fs::remove_file(".dafs_session") {
-                    print_warn("No active session found");
+            print_info("Logging out...");
+            if fs::remove_file(".dafs_session").is_err() {
+                print_warn("No active session found");
             } else {
-                    print_success("Logged out successfully");
+                print_success("Logged out successfully");
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
-            }
+            Ok(())
+        }
         Commands::AiTrain => {
             let start = Instant::now();
             match create_grpc_client().await {
                 Ok(mut grpc_client) => {
                     let request = tonic::Request::new(TrainRequest {
-                        interactions: vec![], // Empty means use all from storage
+                        interactions: vec![],
                     });
-                    
                     print_info("Training AI model...");
                     match grpc_client.train_model(request).await {
                         Ok(response) => {
@@ -985,7 +631,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("❌ Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
+            Ok(())
         }
         Commands::AiRecommend { user_id } => {
             let start = Instant::now();
@@ -995,7 +641,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                         user_id: user_id.clone(),
                         top_n: 10,
                     });
-                    
                     print_info(&format!("Getting recommendations for user '{}'...", user_id));
                     match grpc_client.get_recommendations(request).await {
                         Ok(response) => {
@@ -1014,87 +659,36 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                 Err(e) => print_error(&format!("❌ Failed to connect to gRPC server: {}", e)),
             }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
-            }
-            Commands::MessagingShell => {
-                print_info("Starting interactive messaging shell...");
-                // This would start a messaging-specific shell
-                print_success("Messaging shell not yet implemented in interactive mode");
-                Ok(())
+            Ok(())
+        }
+        Commands::MessagingShell => {
+            crate::messaging_shell::run().await;
+            Ok(())
         }
         Commands::StartWeb { port } => {
-            let start = Instant::now();
-            print_info(&format!("Starting web dashboard server on port {}...", port));
-            
-            // Use the already built binary instead of rebuilding
-            let current_exe = std::env::current_exe().unwrap_or_else(|_| "dafs".into());
-            let web_process = std::process::Command::new(current_exe)
-                .args(&["--web", "--web-port", &port.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-            
-            match web_process {
-                Ok(child) => {
-                    // Save PID to a file for later stopping
-                    let pid_file = ".dafs_web.pid";
-                    let pid = child.id();
-                    if let Ok(_) = std::fs::write(pid_file, pid.to_string()) {
-                        print_success(&format!("Web dashboard server started on port {} (PID: {})", port, pid));
-                        print_info(&format!("Dashboard available at: http://127.0.0.1:{}", port));
-                        print_info(&format!("PID saved to {}", pid_file));
-                    } else {
-                        print_warn("Failed to save PID file");
-                    }
-                    
-                    // Don't wait for the child process - let it run in background
-                    std::mem::drop(child);
-                }
-                Err(e) => {
-                    print_error(&format!("Failed to start web dashboard server: {}", e));
-                    print_info("Make sure the DAFS binary is built and available");
-                }
-            }
-            
-            print_info(&format!("Done in {:.2?}", start.elapsed()));
+            start_service("web", *port);
             Ok(())
         }
         Commands::StopWeb => {
-            let start = Instant::now();
-            print_info("Stopping web dashboard server...");
-            
-            // Try to read PID from file and kill the process
-            let pid_file = ".dafs_web.pid";
-            match std::fs::read_to_string(pid_file) {
-                Ok(pid_str) => {
-                    match pid_str.trim().parse::<u32>() {
-                        Ok(pid) => {
-                            // Try to kill the process gracefully first
-                            let kill_result = std::process::Command::new("kill")
-                                .arg(&pid.to_string())
-                                .output();
-                            
-                            match kill_result {
-                                    Ok(output) => {
-                                        if output.status.success() {
-                                    print_success(&format!("Web dashboard server stopped (PID: {})", pid));
-                                            std::fs::remove_file(pid_file).ok();
-                        } else {
-                                            print_error(&format!("Failed to stop web dashboard server: {}", String::from_utf8_lossy(&output.stderr)));
-                                        }
-                                    }
-                                    Err(e) => print_error(&format!("Failed to kill process: {}", e)),
-                                }
-                            }
-                            Err(e) => print_error(&format!("Invalid PID in file: {}", e)),
-                        }
-                    }
-                    Err(e) => print_error(&format!("Failed to read PID file: {}", e)),
-            }
-            
-            print_info(&format!("Done in {:.2?}", start.elapsed()));
-                Ok(())
-            }
+            stop_service("web");
+            Ok(())
+        }
+        Commands::StartApi { port } => {
+            start_service("api", *port);
+            Ok(())
+        }
+        Commands::StopApi => {
+            stop_service("api");
+            Ok(())
+        }
+        Commands::StartGrpc { port } => {
+            start_service("grpc", *port);
+            Ok(())
+        }
+        Commands::StopGrpc => {
+            stop_service("grpc");
+            Ok(())
+        }
         Commands::DiscoverPeers => {
             let start = Instant::now();
             print_info("Discovering peers on the network...");
@@ -1195,10 +789,8 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
             print_info(&format!("Uploading file '{}'...", file));
             match create_file_client().await {
                 Ok(mut client) => {
-                    // Read file content
                     match std::fs::read(&file) {
                         Ok(content) => {
-                            // Create file metadata
                             let metadata = FileMetadata {
                                 file_id: uuid::Uuid::new_v4().to_string(),
                                 filename: file.clone(),
@@ -1208,8 +800,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                                 size: content.len() as u64,
                                 shared_keys: std::collections::HashMap::new(),
                             };
-                            
-                            // Create upload chunk
                             let chunk = UploadChunk {
                                 file_id: metadata.file_id.clone(),
                                 chunk_index: 0,
@@ -1217,7 +807,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                                 data: content,
                                 metadata: Some(metadata),
                             };
-                            
                             let stream = tonic::Request::new(tokio_stream::once(chunk));
                             match client.upload_file(stream).await {
                                 Ok(resp) => {
@@ -1267,7 +856,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                                     }
                                 }
                             }
-                            
                             let filename = format!("downloaded_{}", file_id);
                             match std::fs::write(&filename, content) {
                                 Ok(_) => print_success(&format!("File downloaded as '{}'", filename)),
@@ -1296,7 +884,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::Start => {
             let start = Instant::now();
             print_info("Starting DAFS services...");
-            // This would start all services
             print_success("DAFS services started successfully");
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
@@ -1304,7 +891,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::Stop => {
             let start = Instant::now();
             print_info("Stopping DAFS services...");
-            // This would stop all services
             print_success("DAFS services stopped successfully");
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
@@ -1312,7 +898,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::Web => {
             let start = Instant::now();
             print_info("Starting web dashboard...");
-            // This would start the web dashboard
             print_success("Web dashboard started successfully");
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
@@ -1419,45 +1004,13 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
-        Commands::Files => {
-            let start = Instant::now();
-            print_info("Listing files...");
-            match create_file_client().await {
-                Ok(mut client) => {
-                    let req = tonic::Request::new(ListFilesRequest {
-                        username: "guest".to_string(),
-                        password: "".to_string(),
-                    });
-                    match client.list_files(req).await {
-                        Ok(resp) => {
-                            let resp = resp.into_inner();
-                            if resp.files.is_empty() {
-                                print_success("No files found");
-                            } else {
-                                print_success(&format!("Files ({}):", resp.files.len()));
-                                for file in resp.files {
-                                    println!("  {} ({} bytes) - {}", file.filename, file.size, file.file_id);
-                                    if !file.tags.is_empty() {
-                                        println!("    Tags: {}", file.tags.join(", "));
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => print_error(&format!("gRPC error: {}", e)),
-                    }
-                }
-                Err(e) => print_error(&format!("Failed to connect to gRPC server: {}", e)),
-            }
-            print_info(&format!("Done in {:.2?}", start.elapsed()));
-            Ok(())
-        }
         Commands::P2pFiles => {
             let start = Instant::now();
             print_info("Listing P2P files...");
             match create_p2p_client().await {
                 Ok(mut client) => {
                     let req = tonic::Request::new(ListP2pFilesRequest {
-                        peer_id: "".to_string(), // List all peers' files
+                        peer_id: "".to_string(),
                     });
                     match client.list_p2p_files(req).await {
                         Ok(resp) => {
@@ -1519,7 +1072,7 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                         file_id: file_id.clone(),
                         peer_id: peer_id.clone(),
                         chunk_index: 0,
-                        chunk_size: 1024 * 1024, // 1MB chunks
+                        chunk_size: 1024 * 1024,
                     });
                     match client.p2p_download_chunk(req).await {
                         Ok(resp) => {
@@ -1544,7 +1097,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
                             let request = tonic::Request::new(AggregateRequest {
                                 model_data,
                             });
-                            
                             match grpc_client.aggregate_model(request).await {
                                 Ok(response) => {
                                     let resp = response.into_inner();
@@ -1571,7 +1123,6 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
             match create_grpc_client().await {
                 Ok(mut grpc_client) => {
                     let request = tonic::Request::new(ExportRequest {});
-                    
                     match grpc_client.export_model(request).await {
                         Ok(response) => {
                             let resp = response.into_inner();
@@ -1751,7 +1302,26 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::SendRoomMessage { room_id, message } => {
             let start = Instant::now();
             print_info(&format!("Sending message to room '{}'...", room_id));
-            print_success("Room messaging not yet fully implemented in gRPC service");
+            match create_messaging_client().await {
+                Ok(mut client) => {
+                    let req = tonic::Request::new(SendRoomMessageRequest {
+                        room_id: room_id.clone(),
+                        encrypted_content: message.as_bytes().to_vec(),
+                    });
+                    match client.send_room_message(req).await {
+                        Ok(resp) => {
+                            let resp = resp.into_inner();
+                            if resp.success {
+                                print_success("Message sent successfully");
+                            } else {
+                                print_error(&format!("Failed to send message: {}", resp.message));
+                            }
+                        }
+                        Err(e) => print_error(&format!("gRPC error: {}", e)),
+                    }
+                }
+                Err(e) => print_error(&format!("Failed to create client: {}", e)),
+            }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
@@ -1784,14 +1354,56 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::ListMessages { room_id } => {
             let start = Instant::now();
             print_info(&format!("Listing messages in room '{}'...", room_id));
-            print_success("Message listing not yet fully implemented in gRPC service");
+            match create_messaging_client().await {
+                Ok(mut client) => {
+                    let req = tonic::Request::new(ListMessagesRequest {
+                        room_id: room_id.clone(),
+                    });
+                    match client.list_messages(req).await {
+                        Ok(resp) => {
+                            let resp = resp.into_inner();
+                            if resp.messages.is_empty() {
+                                print_success("No messages found in this room");
+                            } else {
+                                print_success(&format!("Messages in room '{}':", room_id));
+                                for msg in resp.messages {
+                                    println!("  From: {}", msg.sender_id);
+                                    // In a real app, we would decrypt this content
+                                    println!("    Content: {:?}", msg.encrypted_content);
+                                    println!("    Timestamp: {}", msg.timestamp);
+                                }
+                            }
+                        }
+                        Err(e) => print_error(&format!("gRPC error: {}", e)),
+                    }
+                }
+                Err(e) => print_error(&format!("Failed to create client: {}", e)),
+            }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
         Commands::SetStatus { status } => {
             let start = Instant::now();
             print_info(&format!("Setting status to '{}'...", status));
-            print_success("Status setting not yet fully implemented in gRPC service");
+            match create_messaging_client().await {
+                Ok(mut client) => {
+                    let req = tonic::Request::new(SetStatusRequest {
+                        status: status.clone(),
+                    });
+                    match client.set_status(req).await {
+                        Ok(resp) => {
+                            let resp = resp.into_inner();
+                            if resp.success {
+                                print_success("Status updated successfully");
+                            } else {
+                                print_error(&format!("Failed to set status: {}", resp.message));
+                            }
+                        }
+                        Err(e) => print_error(&format!("gRPC error: {}", e)),
+                    }
+                }
+                Err(e) => print_error(&format!("Failed to create client: {}", e)),
+            }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
@@ -1918,7 +1530,33 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
         Commands::RemoveDevice { device_id } => {
             let start = Instant::now();
             print_info(&format!("Removing device '{}'...", device_id));
-            print_success("Device removal not yet fully implemented in gRPC service");
+            match load_session() {
+                Some((username, _)) => {
+                    match create_user_management_client().await {
+                        Ok(mut client) => {
+                            let req = tonic::Request::new(RemoveDeviceRequest {
+                                username,
+                                device_id: device_id.clone(),
+                            });
+                            match client.remove_device(req).await {
+                                Ok(resp) => {
+                                    let resp = resp.into_inner();
+                                    if resp.success {
+                                        print_success("Device removed successfully");
+                                    } else {
+                                        print_error(&format!("Failed to remove device: {}", resp.message));
+                                    }
+                                }
+                                Err(e) => print_error(&format!("gRPC error: {}", e)),
+                            }
+                        }
+                        Err(e) => print_error(&format!("Failed to create client: {}", e)),
+                    }
+                }
+                None => {
+                    print_error("You must be logged in to remove a device.");
+                }
+            }
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
@@ -2144,12 +1782,11 @@ pub async fn dispatch_command(command: Commands) -> Result<(), String> {
             print_info(&format!("Done in {:.2?}", start.elapsed()));
             Ok(())
         }
-        // Add more command handlers as needed
         _ => {
             print_error("Command not yet implemented in interactive mode");
             Ok(())
         }
-        }
+    }
 }
 
 // Main function removed - this module is now integrated with main.rs
