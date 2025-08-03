@@ -7,6 +7,7 @@ mod grpc;
 mod models;
 mod web;
 mod cli;
+mod messaging_shell;
 
 use storage::Storage;
 use std::sync::Arc;
@@ -68,11 +69,15 @@ async fn main() -> anyhow::Result<()> {
     
     let cli = Cli::parse();
     
-    // If CLI command is provided, handle it
+    // If CLI command is provided, handle it and then exit
     if let Some(command) = cli.command {
-        let rt = tokio::runtime::Runtime::new()?;
-        let result = rt.block_on(cli::dispatch_command(command));
-        return result.map_err(|e| anyhow::anyhow!(e));
+        match cli::dispatch_command(command).await {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                eprintln!("Error executing command: {}", e);
+                return Err(anyhow::anyhow!(e));
+            }
+        }
     }
     
     // If --cli flag is provided, start interactive shell

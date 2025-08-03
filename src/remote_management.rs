@@ -433,65 +433,112 @@ pub async fn restore_remote_data(connection_id: &str, path: &str) -> Result<Stri
     manager.restore_data(connection_id, path).await
 }
 
+// Helper functions for managing remote session
+fn save_remote_session(connection_id: &str) -> Result<()> {
+    fs::write(".dafs_remote_session", connection_id)?;
+    Ok(())
+}
+
+fn load_remote_session() -> Result<String> {
+    let connection_id = fs::read_to_string(".dafs_remote_session")?;
+    Ok(connection_id.trim().to_string())
+}
+
 // Simplified functions for CLI that don't require connection_id
 pub async fn connect_to_remote(host: &str, port: u16, username: &str, password: &str) -> Result<()> {
     let connection_id = connect_to_remote_service(host, port, username, password).await?;
-    println!("Connected with ID: {}", connection_id);
+    save_remote_session(&connection_id)?;
+    println!("Connected with ID: {}. Session saved.", connection_id);
     Ok(())
 }
 
 pub async fn execute_remote_command_simple(command: &str) -> Result<String> {
-    // For now, use a mock implementation
-    Ok(format!("Command '{}' executed successfully (mock)", command))
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    let response = manager.execute_command(&connection_id, command).await?;
+    if response.success {
+        Ok(response.output)
+    } else {
+        Err(anyhow::anyhow!(response.error.unwrap_or_else(|| "Unknown error".to_string())))
+    }
 }
 
 pub async fn get_remote_status_simple() -> Result<String> {
-    // For now, use a mock implementation
-    Ok("Remote service is running (mock)".to_string())
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    let status = manager.get_service_status(&connection_id).await?;
+    Ok(serde_json::to_string_pretty(&status)?)
 }
 
-pub async fn manage_remote_bootstrap_simple(action: &str, _peer_id: Option<&str>, _addr: Option<&str>) -> Result<String> {
-    // For now, use a mock implementation
-    Ok(format!("Bootstrap {} completed (mock)", action))
+pub async fn manage_remote_bootstrap_simple(action: &str, peer_id: Option<&str>, addr: Option<&str>) -> Result<String> {
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.manage_bootstrap_node(&connection_id, action, peer_id, addr).await
 }
 
 pub async fn get_remote_logs_simple(lines: Option<u32>) -> Result<String> {
-    // For now, use a mock implementation
-    let line_count = lines.unwrap_or(50);
-    Ok(format!("Remote logs ({} lines) - mock implementation", line_count))
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    let logs = manager.get_logs(&connection_id, lines).await?;
+    Ok(serde_json::to_string_pretty(&logs)?)
 }
 
 pub async fn restart_remote_service_simple() -> Result<()> {
-    // For now, use a mock implementation
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.restart_service(&connection_id).await?;
     Ok(())
 }
 
 pub async fn stop_remote_service_simple() -> Result<()> {
-    // For now, use a mock implementation
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.stop_service(&connection_id).await?;
     Ok(())
 }
 
 pub async fn start_remote_service_simple() -> Result<()> {
-    // For now, use a mock implementation
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.start_service(&connection_id).await?;
     Ok(())
 }
 
-pub async fn update_remote_config_simple(_key: &str, _value: &str) -> Result<()> {
-    // For now, use a mock implementation
+pub async fn update_remote_config_simple(key: &str, value: &str) -> Result<()> {
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.update_config(&connection_id, key, value).await?;
     Ok(())
 }
 
 pub async fn get_remote_config_simple(key: Option<&str>) -> Result<String> {
-    // For now, use a mock implementation
-    Ok(format!("Remote config: {} = mock_value", key.unwrap_or("all")))
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    let config = manager.get_config(&connection_id, key).await?;
+    Ok(serde_json::to_string_pretty(&config)?)
 }
 
-pub async fn backup_remote_data_simple(_path: &str) -> Result<()> {
-    // For now, use a mock implementation
+pub async fn backup_remote_data_simple(path: &str) -> Result<()> {
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.backup_data(&connection_id, path).await?;
     Ok(())
 }
 
-pub async fn restore_remote_data_simple(_path: &str) -> Result<()> {
-    // For now, use a mock implementation
+pub async fn restore_remote_data_simple(path: &str) -> Result<()> {
+    let connection_id = load_remote_session()?;
+    let mut manager = RemoteManager::new();
+    manager.load_connections()?;
+    manager.restore_data(&connection_id, path).await?;
     Ok(())
-} 
+}

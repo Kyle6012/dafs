@@ -43,7 +43,6 @@ open = "5.0"
 indicatif = "0.17"
 rpassword = "7.2"
 
-rustyline = "12.0"
 
 # Enhanced messaging and peer discovery dependencies
 dialoguer = "0.11"
